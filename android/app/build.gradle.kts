@@ -12,6 +12,9 @@ val keystoreProps = Properties().apply {
     }
 }
 
+// 默认版本名（发版前改这里；CI 打 tag 时用 -PversionNameOverride 覆盖）
+val appVersionName = "1.6.0"
+
 android {
     namespace = "com.feixiaoqiu.fanqiedl"
     compileSdk = 34
@@ -25,7 +28,7 @@ android {
         // CI 打 v* tag 时用 -PversionNameOverride=1.6.0 覆盖，保证安装包内版本号与 tag 一致
         versionName = (project.findProperty("versionNameOverride") as String?)
             ?.takeIf { it.isNotBlank() }
-            ?: "1.6.0"
+            ?: appVersionName
         ndk {
             // 常见手机架构
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
