@@ -13,7 +13,7 @@ val keystoreProps = Properties().apply {
 }
 
 // 默认版本名（发版前改这里；CI 打 tag 时用 -PversionNameOverride 覆盖）
-val appVersionName = "1.6.0"
+val appVersionName = "1.7.0"
 
 android {
     namespace = "com.feixiaoqiu.fanqiedl"
@@ -24,8 +24,8 @@ android {
         minSdk = 26
         targetSdk = 34
         // 固定签名密钥勿动
-        versionCode = 59
-        // CI 打 v* tag 时用 -PversionNameOverride=1.6.0 覆盖，保证安装包内版本号与 tag 一致
+        versionCode = 60
+        // CI 打 v* tag 时用 -PversionNameOverride=1.7.0 覆盖，保证安装包内版本号与 tag 一致
         versionName = (project.findProperty("versionNameOverride") as String?)
             ?.takeIf { it.isNotBlank() }
             ?: appVersionName

@@ -6,9 +6,9 @@ Web 搜索下载 + Android 客户端「观隅」。
 
 在线：https://fanqie-dl.feixiaoqiu.top/
 
-## Android「观隅」`v1.5.5`
+## Android「观隅」`v1.7.0`
 
-[下载移动端（universal）](https://github.com/FeiXiaoQiu/FanQieDownload/releases/download/v1.5.5/guanyu-1.5.5-universal.apk)
+[下载移动端（universal）](https://github.com/FeiXiaoQiu/FanQieDownload/releases/download/v1.7.0/guanyu-1.7.0-universal.apk)
 
 源码 `android/`（Kotlin + Jetpack Compose）。
 
@@ -21,8 +21,11 @@ cd android
 ### 功能
 
 - 书名搜索、结果分页、书籍简介弹层
+- 支持粘贴书籍链接 / 分享链接 / 纯 ID 直接进入详情，启动时识别剪贴板链接
 - 在线阅读（章节跳转、上一章/下一章）
-- TXT 下载（章节范围、断点续传）
+- TXT / EPUB 下载（章节范围、断点续传、多章并发、失败重试、EPUB 内嵌封面）
+- 后台下载（前台服务 + 通知栏进度），支持把前台任务转入后台
+- 下载记录（设置 → 下载记录），可查看、单条删除与清空
 - 番茄节点增删改查 + 一键测速（延迟分色）
 - 背景缩放模式（完整显示 / 铺满屏幕），支持模糊调节
 - 一言 Hitokoto 外接 API
@@ -33,11 +36,16 @@ cd android
 
 ### 发版
 
-`v*` tag 自动触发 GitHub Actions 构建 `guanyu-{version}-{abi}.apk` 并挂到 Release。
+`v*` tag 自动触发 GitHub Actions 构建 `guanyu-{version}-universal.apk` 并挂到 Release。
 
 ## 更新日志
 
 详见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v1.7.0
+- 新增 EPUB 导出（支持内嵌封面）、多章并发下载、单章失败重试、下载记录、书籍链接 / 剪贴板识别
+- 新增 40 个单元测试
+- 优化 TXT 流式写出与界面过渡动画
 
 ### v1.5.5
 - 图源列表默认折叠，点击展开/收起，长按自定义图源可上移/下移排序
