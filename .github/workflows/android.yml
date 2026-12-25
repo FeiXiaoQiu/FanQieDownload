@@ -1,7 +1,7 @@
 # Android APK：Actions 手动构建 / 打 v* tag 挂 Release
 # 应用显示名：观隅
-# 产物命名：guanyu-{version}-{abi}.apk（GitHub Release 不支持中文文件名）
-# abi: arm64-v8a / armeabi-v7a / universal
+# 产物命名：guanyu-{version}-universal.apk（GitHub Release 不支持中文文件名）
+# 只发布 universal 包，兼容全部 ABI
 # 不标注 debug/release、不写 android
 
 name: Android APK
@@ -76,6 +76,10 @@ jobs:
             abi="$(echo "$base" | sed -E 's/^app-//; s/-release\.apk$//; s/\.apk$//')"
             if [[ -z "$abi" || "$abi" == "app" ]]; then
               abi="universal"
+            fi
+            # 只发布 universal：兼容全部 ABI，且体积与分架构包几乎一致
+            if [[ "$abi" != "universal" ]]; then
+              continue
             fi
             dest="dist-apk/guanyu-${VER}-${abi}.apk"
             cp -f "$f" "$dest"
