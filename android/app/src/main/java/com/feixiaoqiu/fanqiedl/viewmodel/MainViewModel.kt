@@ -1,5 +1,7 @@
 package com.feixiaoqiu.fanqiedl.viewmodel
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -12,19 +14,23 @@ import com.feixiaoqiu.fanqiedl.data.ApkVerifier
 import com.feixiaoqiu.fanqiedl.data.BackgroundMode
 import com.feixiaoqiu.fanqiedl.data.BackgroundScale
 import com.feixiaoqiu.fanqiedl.data.BookInfo
+import com.feixiaoqiu.fanqiedl.data.BookLinkParser
 import com.feixiaoqiu.fanqiedl.data.BookSummary
 import com.feixiaoqiu.fanqiedl.data.ChapterContent
 import com.feixiaoqiu.fanqiedl.data.ChapterRef
 import com.feixiaoqiu.fanqiedl.data.CustomBackground
 import com.feixiaoqiu.fanqiedl.data.DefaultNodes
+import com.feixiaoqiu.fanqiedl.data.DownloadHistoryEntry
 import com.feixiaoqiu.fanqiedl.data.DownloadProgress
 import com.feixiaoqiu.fanqiedl.data.DownloadRequest
 import com.feixiaoqiu.fanqiedl.data.DownloadResult
 import com.feixiaoqiu.fanqiedl.data.DownloadSource
+import com.feixiaoqiu.fanqiedl.data.ExportFormat
 import com.feixiaoqiu.fanqiedl.data.NoEnabledNodeException
 import com.feixiaoqiu.fanqiedl.data.NodeConfig
 import com.feixiaoqiu.fanqiedl.data.ReleaseAsset
 import com.feixiaoqiu.fanqiedl.data.UpdateChecker
+import com.feixiaoqiu.fanqiedl.data.VersionLogic
 import com.feixiaoqiu.fanqiedl.UpdateDownloadService
 import com.feixiaoqiu.fanqiedl.UpdateDownloadState
 import com.feixiaoqiu.fanqiedl.BookDownloadService
@@ -83,6 +89,12 @@ data class MainUiState(
     val startChapter: String = "",
     val endChapter: String = "",
     val resume: Boolean = true,
+    val exportFormat: ExportFormat = ExportFormat.TXT,
+    val downloadConcurrency: Int = 5,
+    val downloadRetries: Int = 2,
+    val downloadHistory: List<DownloadHistoryEntry> = emptyList(),
+    val autoParseClipboard: Boolean = true,
+    val clipboardBookId: String? = null,
     val downloading: Boolean = false,
     val downloadProgress: DownloadProgress? = null,
     val downloadResult: DownloadResult? = null,
@@ -153,6 +165,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private var probeAllJob: Job? = null
     private var r18ResolveJob: Job? = null
     private var customApiResolveJob: Job? = null
+    private var clipboardChecked = false
 
     init {
         viewModelScope.launch {
@@ -271,6 +284,27 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.settings.backgroundCropBlurFlow.collect { blur ->
                 _ui.update { it.copy(backgroundCropBlur = blur) }
+            }
+        }
+        viewModelScope.launch {
+            container.settings.downloadConcurrencyFlow.collect { n ->
+                _ui.update { it.copy(downloadConcurrency = n) }
+            }
+        }
+        viewModelScope.launch {
+            container.settings.downloadRetriesFlow.collect { n ->
+                _ui.update { it.copy(downloadRetries = n) }
+            }
+        }
+        viewModelScope.launch {
+            container.settings.autoParseClipboardFlow.collect { enabled ->
+                _ui.update { it.copy(autoParseClipboard = enabled) }
+                if (enabled) checkClipboardOnce()
+            }
+        }
+        viewModelScope.launch {
+            container.history.entries.collect { list ->
+                _ui.update { it.copy(downloadHistory = list) }
             }
         }
         viewModelScope.launch {
@@ -441,6 +475,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 _ui.update { it.copy(query = q) }
             }
             if (q.isEmpty()) return@launch
+            // 粘贴番茄书籍链接或纯书籍 ID 时直接进详情，不当关键词搜
+            BookLinkParser.parse(q)?.let { bookId ->
+                _ui.update { it.copy(searching = false, query = bookId) }
+                openDetail(BookSummary(bookId = bookId, title = ""))
+                return@launch
+            }
             _ui.update {
                 it.copy(
                     searching = true,
@@ -574,6 +614,61 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun setStartChapter(v: String) = _ui.update { it.copy(startChapter = v.filter { c -> c.isDigit() }) }
     fun setEndChapter(v: String) = _ui.update { it.copy(endChapter = v.filter { c -> c.isDigit() }) }
     fun setResume(v: Boolean) = _ui.update { it.copy(resume = v) }
+    fun setExportFormat(v: ExportFormat) = _ui.update { it.copy(exportFormat = v) }
+    fun setDownloadConcurrency(n: Int) {
+        _ui.update { it.copy(downloadConcurrency = n.coerceIn(1, 8)) }
+        viewModelScope.launch { container.settings.setDownloadConcurrency(n) }
+    }
+
+    fun setDownloadRetries(n: Int) {
+        _ui.update { it.copy(downloadRetries = n.coerceIn(0, 5)) }
+        viewModelScope.launch { container.settings.setDownloadRetries(n) }
+    }
+
+    fun toggleAutoParseClipboard() {
+        val next = !_ui.value.autoParseClipboard
+        _ui.update { it.copy(autoParseClipboard = next) }
+        viewModelScope.launch { container.settings.setAutoParseClipboard(next) }
+    }
+
+    fun removeDownloadHistory(id: String) {
+        viewModelScope.launch { container.history.remove(id) }
+    }
+
+    fun clearDownloadHistory() {
+        viewModelScope.launch { container.history.clear() }
+    }
+
+    fun dismissClipboardPrompt() {
+        _ui.update { it.copy(clipboardBookId = null) }
+    }
+
+    fun openClipboardBook() {
+        val id = _ui.value.clipboardBookId ?: return
+        _ui.update { it.copy(clipboardBookId = null) }
+        openDetail(BookSummary(bookId = id, title = ""))
+    }
+
+    private fun checkClipboardOnce() {
+        if (clipboardChecked) return
+        clipboardChecked = true
+        val id = readClipboardBookId() ?: return
+        // 用户已经在看某本书时不打扰
+        if (_ui.value.selected == null) {
+            _ui.update { it.copy(clipboardBookId = id) }
+        }
+    }
+
+    private fun readClipboardBookId(): String? {
+        return try {
+            val cm = container.appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = cm?.primaryClip ?: return null
+            if (clip.itemCount == 0) return null
+            BookLinkParser.parse(clip.getItemAt(0).coerceToText(container.appContext)?.toString())
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun openReader() {
         val book = _ui.value.selected ?: return
@@ -704,6 +799,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             startChapter = start,
             endChapter = end,
             resume = if (background) true else _ui.value.resume,
+            format = _ui.value.exportFormat,
+            concurrency = _ui.value.downloadConcurrency,
+            retries = _ui.value.downloadRetries,
+            coverUrl = book.coverUrl,
         )
         activeRequest = request
         handoffToBackground = background
@@ -1464,9 +1563,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             }
             result.fold(
                 onSuccess = { info ->
-                    val current = normalizeVersion(_ui.value.appVersionName)
-                    val latest = normalizeVersion(info.tagName)
-                    val newer = compareVersion(latest, current) > 0
+                    val current = VersionLogic.normalize(_ui.value.appVersionName)
+                    val latest = VersionLogic.normalize(info.tagName)
+                    val newer = VersionLogic.compare(latest, current) > 0
                     val matching = UpdateChecker.pickAssetForDevice(info.assets)
                     val msg = if (newer) {
                         "发现新版本 ${info.tagName}"
@@ -1500,25 +1599,6 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 },
             )
         }
-    }
-
-    private fun normalizeVersion(raw: String): String {
-        return raw.trim().removePrefix("v").removePrefix("V")
-            .substringBefore("-")
-            .substringBefore("+")
-    }
-
-    /** a > b => 1; equal => 0; a < b => -1 */
-    private fun compareVersion(a: String, b: String): Int {
-        val pa = a.split('.').map { it.toIntOrNull() ?: 0 }
-        val pb = b.split('.').map { it.toIntOrNull() ?: 0 }
-        val n = maxOf(pa.size, pb.size)
-        for (i in 0 until n) {
-            val x = pa.getOrElse(i) { 0 }
-            val y = pb.getOrElse(i) { 0 }
-            if (x != y) return x.compareTo(y)
-        }
-        return 0
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

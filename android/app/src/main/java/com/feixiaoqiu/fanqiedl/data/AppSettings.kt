@@ -34,6 +34,9 @@ class AppSettings(private val context: Context) {
     private val keyBgScale = stringPreferencesKey("bg_scale")
     private val keyBgCropBlur = stringPreferencesKey("bg_crop_blur")
     private val keyAutoUpdateCheck = stringPreferencesKey("auto_update_check")
+    private val keyDownloadConcurrency = stringPreferencesKey("download_concurrency")
+    private val keyDownloadRetries = stringPreferencesKey("download_retries")
+    private val keyAutoParseClipboard = stringPreferencesKey("auto_parse_clipboard")
 
     val nodesFlow: Flow<List<NodeConfig>> = context.dataStore.data.map { prefs ->
         parseNodes(prefs[keyNodes])
@@ -85,6 +88,38 @@ class AppSettings(private val context: Context) {
 
     val autoUpdateCheckFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[keyAutoUpdateCheck] != "0"
+    }
+
+    /** 单章并发数，1..8，默认 5 */
+    val downloadConcurrencyFlow: Flow<Int> = context.dataStore.data.map { prefs ->
+        (prefs[keyDownloadConcurrency]?.toIntOrNull() ?: 5).coerceIn(1, 8)
+    }
+
+    /** 单章失败重试次数，0..5，默认 2 */
+    val downloadRetriesFlow: Flow<Int> = context.dataStore.data.map { prefs ->
+        (prefs[keyDownloadRetries]?.toIntOrNull() ?: 2).coerceIn(0, 5)
+    }
+
+    val autoParseClipboardFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[keyAutoParseClipboard] != "0"
+    }
+
+    suspend fun setDownloadConcurrency(n: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[keyDownloadConcurrency] = n.coerceIn(1, 8).toString()
+        }
+    }
+
+    suspend fun setDownloadRetries(n: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[keyDownloadRetries] = n.coerceIn(0, 5).toString()
+        }
+    }
+
+    suspend fun setAutoParseClipboard(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[keyAutoParseClipboard] = if (enabled) "1" else "0"
+        }
     }
 
     suspend fun setR18Accepted() {

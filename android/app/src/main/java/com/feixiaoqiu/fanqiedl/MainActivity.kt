@@ -61,6 +61,8 @@ import com.feixiaoqiu.fanqiedl.ui.theme.BgBlack
 import com.feixiaoqiu.fanqiedl.ui.theme.FanqieTheme
 import com.feixiaoqiu.fanqiedl.ui.theme.Primary
 import com.feixiaoqiu.fanqiedl.ui.theme.Scrim
+import com.feixiaoqiu.fanqiedl.ui.theme.TextPrimary
+import com.feixiaoqiu.fanqiedl.ui.theme.TextSecondary
 import com.feixiaoqiu.fanqiedl.viewmodel.MainViewModel
 import java.io.File
 
@@ -230,6 +232,9 @@ class MainActivity : ComponentActivity() {
                                         onBackgroundBlurChange = vm::setBackgroundCropBlur,
                                         onResetMirrors = vm::resetMirrors,
                                         onToggleAutoUpdateCheck = vm::toggleAutoUpdateCheck,
+                                        onRemoveDownloadHistory = vm::removeDownloadHistory,
+                                        onClearDownloadHistory = vm::clearDownloadHistory,
+                                        onToggleAutoParseClipboard = vm::toggleAutoParseClipboard,
                                     )
                                 }
                                 else -> {
@@ -272,6 +277,9 @@ class MainActivity : ComponentActivity() {
                                     onStartChange = vm::setStartChapter,
                                     onEndChange = vm::setEndChapter,
                                     onResumeChange = vm::setResume,
+                                    onFormatChange = vm::setExportFormat,
+                                    onConcurrencyChange = vm::setDownloadConcurrency,
+                                    onRetriesChange = vm::setDownloadRetries,
                                 )
                             }
                             if (state.downloading && state.downloadProgress != null) {
@@ -285,6 +293,38 @@ class MainActivity : ComponentActivity() {
                                 DownloadResultDialog(
                                     state = state,
                                     onDismiss = vm::dismissDownloadResult,
+                                )
+                            }
+                            if (state.clipboardBookId != null) {
+                                AlertDialog(
+                                    onDismissRequest = vm::dismissClipboardPrompt,
+                                    containerColor = Color.White,
+                                    titleContentColor = TextPrimary,
+                                    textContentColor = TextPrimary,
+                                    title = {
+                                        Text(
+                                            "发现书籍链接",
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            "剪贴板中有书籍链接（ID：${state.clipboardBookId}），是否打开？",
+                                            color = TextPrimary,
+                                            fontSize = 14.sp,
+                                        )
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = vm::openClipboardBook) {
+                                            Text("打开", color = Primary, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = vm::dismissClipboardPrompt) {
+                                            Text("忽略", color = TextSecondary)
+                                        }
+                                    },
                                 )
                             }
 

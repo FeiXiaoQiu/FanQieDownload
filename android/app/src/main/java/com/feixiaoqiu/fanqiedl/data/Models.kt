@@ -74,12 +74,26 @@ data class ChapterContent(
     val text: String,
 )
 
+enum class ExportFormat(val label: String, val extension: String, val mimeType: String) {
+    TXT("TXT", ".txt", "text/plain"),
+    EPUB("EPUB", ".epub", "application/epub+zip"),
+    ;
+
+    companion object {
+        fun fromName(raw: String?): ExportFormat = entries.find { it.name == raw } ?: TXT
+    }
+}
+
 data class DownloadRequest(
     val bookId: String,
     val title: String,
     val startChapter: Int = 0,
     val endChapter: Int = 0,
     val resume: Boolean = true,
+    val format: ExportFormat = ExportFormat.TXT,
+    val concurrency: Int = 5,
+    val retries: Int = 2,
+    val coverUrl: String = "",
 )
 
 data class DownloadProgress(

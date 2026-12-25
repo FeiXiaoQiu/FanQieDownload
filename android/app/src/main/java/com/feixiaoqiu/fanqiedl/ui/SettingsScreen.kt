@@ -6,6 +6,8 @@ import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -103,6 +105,7 @@ import com.feixiaoqiu.fanqiedl.data.BackgroundScale
 import com.feixiaoqiu.fanqiedl.data.BatteryHelper
 import com.feixiaoqiu.fanqiedl.data.CustomBackground
 import com.feixiaoqiu.fanqiedl.data.DefaultNodes
+import com.feixiaoqiu.fanqiedl.data.DownloadHistoryEntry
 import com.feixiaoqiu.fanqiedl.data.DownloadSource
 import com.feixiaoqiu.fanqiedl.data.NodeConfig
 import com.feixiaoqiu.fanqiedl.data.ReleaseAsset
@@ -155,6 +158,9 @@ fun SettingsScreen(
     onBackgroundBlurChange: (Float) -> Unit = {},
     onResetMirrors: () -> Unit = {},
     onToggleAutoUpdateCheck: () -> Unit = {},
+    onRemoveDownloadHistory: (String) -> Unit = {},
+    onClearDownloadHistory: () -> Unit = {},
+    onToggleAutoParseClipboard: () -> Unit = {},
 ) {
     var newUrl by remember { mutableStateOf("") }
     var showR18Dialog by remember { mutableStateOf(false) }
@@ -164,6 +170,9 @@ fun SettingsScreen(
     var toastTick by remember { mutableIntStateOf(0) }
     var versionTapCount by remember { mutableIntStateOf(0) }
     var lastTapTime by remember { mutableLongStateOf(0L) }
+    var historyExpanded by remember { mutableStateOf(false) }
+    // 待确认删除的记录 id；"__all__" 表示清空全部
+    var pendingHistoryDelete by remember { mutableStateOf<String?>(null) }
 
     // 进入设置时自动测速（已有结果就不重复打节点）
     LaunchedEffect(Unit) {
@@ -495,6 +504,83 @@ fun SettingsScreen(
                     }
                 }
 
+                SectionCard(title = "下载记录") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "最近 ${state.downloadHistory.size} 条下载记录",
+                                color = GlassText,
+                                fontSize = 13.sp,
+                            )
+                            Text(
+                                "查看历史导出文件与结果",
+                                color = GlassTextSecondary,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        if (state.downloadHistory.isNotEmpty()) {
+                            TextButton(onClick = { pendingHistoryDelete = "__all__" }) {
+                                Text("清空", color = Primary, fontSize = 13.sp)
+                            }
+                        }
+                        IconButton(onClick = { historyExpanded = !historyExpanded }) {
+                            Icon(
+                                if (historyExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (historyExpanded) "收起" else "展开",
+                                tint = GlassText,
+                            )
+                        }
+                    }
+                    AnimatedVisibility(visible = historyExpanded) {
+                        Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+                            if (state.downloadHistory.isEmpty()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text("暂无下载记录", color = GlassTextSecondary, fontSize = 12.sp)
+                            } else {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                state.downloadHistory.forEach { entry ->
+                                    DownloadHistoryRow(
+                                        entry = entry,
+                                        onDelete = { pendingHistoryDelete = entry.id },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.5.dp)
+                            .background(Color.White.copy(alpha = 0.08f)),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("自动解析剪贴板书籍链接", color = GlassText, fontSize = 13.sp)
+                            Text(
+                                "打开应用时识别剪贴板里的番茄链接",
+                                color = GlassTextSecondary,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Switch(
+                            checked = state.autoParseClipboard,
+                            onCheckedChange = { onToggleAutoParseClipboard() },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Primary,
+                                checkedTrackColor = Primary.copy(alpha = 0.4f),
+                            ),
+                        )
+                    }
+                }
+
                 SectionCard(title = "关于") {
                     Text("软件AI制作，作者不会编程", color = GlassText, fontSize = 14.sp)
                     Spacer(modifier = Modifier.height(4.dp))
@@ -724,6 +810,45 @@ fun SettingsScreen(
             onDecline = { showR18Dialog = false },
         )
     }
+
+    pendingHistoryDelete?.let { target ->
+        val deleteAll = target == "__all__"
+        AlertDialog(
+            onDismissRequest = { pendingHistoryDelete = null },
+            containerColor = Color.White,
+            titleContentColor = TextPrimary,
+            textContentColor = TextPrimary,
+            title = {
+                Text(
+                    if (deleteAll) "清空下载记录" else "删除下载记录",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Text(
+                    if (deleteAll) {
+                        "确定要删除全部下载记录？已导出的文件不会被删除。"
+                    } else {
+                        "确定要删除这条下载记录？已导出的文件不会被删除。"
+                    },
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (deleteAll) onClearDownloadHistory() else onRemoveDownloadHistory(target)
+                    pendingHistoryDelete = null
+                }) { Text("删除", color = Primary, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingHistoryDelete = null }) {
+                    Text("取消", color = TextSecondary)
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -860,7 +985,9 @@ private fun SectionCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     GlassPanel(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
         corner = 16.dp,
         fill = GlassFill,
     ) {
@@ -1154,6 +1281,78 @@ private fun CustomBgRow(
                 }
             }
             Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun DownloadHistoryRow(
+    entry: DownloadHistoryEntry,
+    onDelete: () -> Unit,
+) {
+    val timeText = remember(entry.timestamp) {
+        if (entry.timestamp <= 0L) ""
+        else java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(entry.timestamp))
+    }
+    val statusColor = when (entry.status) {
+        "done" -> Primary
+        "partial" -> Color(0xFFE6A23C)
+        else -> GlassTextSecondary
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    entry.title,
+                    color = GlassText,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    entry.format.label,
+                    color = Primary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Primary.copy(alpha = 0.14f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                buildString {
+                    append(entry.message)
+                    if (entry.done > 0 && entry.total > 0) append(" · ${entry.done}/${entry.total} 章")
+                    if (timeText.isNotBlank()) append(" · $timeText")
+                },
+                color = statusColor,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (entry.displayPath.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    entry.displayPath,
+                    color = GlassTextSecondary,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        TextButton(onClick = onDelete) {
+            Text("删除", color = Primary, fontSize = 12.sp)
         }
     }
 }

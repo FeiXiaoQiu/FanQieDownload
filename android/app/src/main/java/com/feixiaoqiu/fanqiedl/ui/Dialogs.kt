@@ -2,7 +2,16 @@ package com.feixiaoqiu.fanqiedl.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -30,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -38,6 +49,7 @@ import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.feixiaoqiu.fanqiedl.data.BatteryHelper
+import com.feixiaoqiu.fanqiedl.data.ExportFormat
 import com.feixiaoqiu.fanqiedl.ui.theme.Primary
 import com.feixiaoqiu.fanqiedl.ui.theme.TextPrimary
 import com.feixiaoqiu.fanqiedl.ui.theme.TextSecondary
@@ -131,6 +143,9 @@ fun DownloadOptionsDialog(
     onStartChange: (String) -> Unit,
     onEndChange: (String) -> Unit,
     onResumeChange: (Boolean) -> Unit,
+    onFormatChange: (ExportFormat) -> Unit,
+    onConcurrencyChange: (Int) -> Unit,
+    onRetriesChange: (Int) -> Unit,
 ) {
     val context = LocalContext.current
     var batteryIgnored by remember { mutableStateOf(BatteryHelper.isIgnoring(context)) }
@@ -147,7 +162,11 @@ fun DownloadOptionsDialog(
         textContentColor = TextPrimary,
         title = { Text("下载选项", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .animateContentSize(),
+            ) {
                 if (!batteryIgnored) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -164,6 +183,32 @@ fun DownloadOptionsDialog(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                 }
+                Text("导出格式", color = TextSecondary, fontSize = 12.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExportFormat.entries.forEach { fmt ->
+                        SelectChip(
+                            label = fmt.label,
+                            selected = state.exportFormat == fmt,
+                            onClick = { onFormatChange(fmt) },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                ChoiceRow(
+                    label = "同时下载章节数",
+                    options = listOf(1, 3, 5, 8),
+                    selected = state.downloadConcurrency,
+                    onSelect = onConcurrencyChange,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                ChoiceRow(
+                    label = "单章失败重试",
+                    options = listOf(0, 1, 2, 3),
+                    selected = state.downloadRetries,
+                    onSelect = onRetriesChange,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
                 Text("起始/结束章留空或 0 表示整本", color = TextSecondary, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
@@ -214,6 +259,61 @@ fun DownloadOptionsDialog(
             TextButton(onClick = onDismiss) { Text("取消", color = TextSecondary) }
         },
     )
+}
+
+@Composable
+private fun ChoiceRow(
+    label: String,
+    options: List<Int>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Text(label, color = TextSecondary, fontSize = 12.sp)
+    Spacer(modifier = Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { n ->
+            SelectChip(
+                label = n.toString(),
+                selected = n == selected,
+                onClick = { onSelect(n) },
+            )
+        }
+    }
+}
+
+/** 可选中芯片：选中状态用颜色过渡动画，避免生硬跳变 */
+@Composable
+private fun SelectChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) Primary else Color.Transparent,
+        animationSpec = tween(180),
+        label = "chipBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) Color.White else TextPrimary,
+        animationSpec = tween(180),
+        label = "chipFg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) Primary else TextSecondary.copy(alpha = 0.35f),
+        animationSpec = tween(180),
+        label = "chipBorder",
+    )
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = fg, fontSize = 13.sp)
+    }
 }
 
 @Composable

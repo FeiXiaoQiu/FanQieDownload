@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import com.feixiaoqiu.fanqiedl.data.DownloadProgress
 import com.feixiaoqiu.fanqiedl.data.DownloadRequest
 import com.feixiaoqiu.fanqiedl.data.DownloadResult
+import com.feixiaoqiu.fanqiedl.data.ExportFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,10 @@ class BookDownloadService : Service() {
             startChapter = intent.getIntExtra(EXTRA_START, 0),
             endChapter = intent.getIntExtra(EXTRA_END, 0),
             resume = true,
+            format = ExportFormat.fromName(intent.getStringExtra(EXTRA_FORMAT)),
+            concurrency = intent.getIntExtra(EXTRA_CONCURRENCY, 5),
+            retries = intent.getIntExtra(EXTRA_RETRIES, 2),
+            coverUrl = intent.getStringExtra(EXTRA_COVER).orEmpty(),
         )
 
         createChannel()
@@ -183,6 +188,10 @@ class BookDownloadService : Service() {
         private const val EXTRA_TITLE = "book_title"
         private const val EXTRA_START = "start_chapter"
         private const val EXTRA_END = "end_chapter"
+        private const val EXTRA_FORMAT = "export_format"
+        private const val EXTRA_CONCURRENCY = "concurrency"
+        private const val EXTRA_RETRIES = "retries"
+        private const val EXTRA_COVER = "cover_url"
 
         fun start(context: Context, request: DownloadRequest) {
             val intent = Intent(context, BookDownloadService::class.java).apply {
@@ -190,6 +199,10 @@ class BookDownloadService : Service() {
                 putExtra(EXTRA_TITLE, request.title)
                 putExtra(EXTRA_START, request.startChapter)
                 putExtra(EXTRA_END, request.endChapter)
+                putExtra(EXTRA_FORMAT, request.format.name)
+                putExtra(EXTRA_CONCURRENCY, request.concurrency)
+                putExtra(EXTRA_RETRIES, request.retries)
+                putExtra(EXTRA_COVER, request.coverUrl)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

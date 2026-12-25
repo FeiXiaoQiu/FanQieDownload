@@ -16,6 +16,7 @@ class AppContainer(context: Context) {
     val r18Resolver = R18BackgroundResolver()
     val jsonResolver = JsonBackgroundResolver()
     val backgroundImages = BackgroundImageStore(appCtx)
+    val history = DownloadHistoryStore(appCtx)
 
     val appVersionName: String = run {
         val fromPm = try {
@@ -72,5 +73,5 @@ class AppContainer(context: Context) {
         },
     )
 
-    val downloads = DownloadRepository(appContext, client)
+    val downloads = DownloadRepository(appContext, client, history)
 }
