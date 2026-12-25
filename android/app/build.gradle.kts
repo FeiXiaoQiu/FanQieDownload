@@ -21,11 +21,11 @@ android {
         minSdk = 26
         targetSdk = 34
         // 固定签名密钥勿动
-        versionCode = 58
+        versionCode = 59
         // CI 打 v* tag 时用 -PversionNameOverride=1.6.0 覆盖，保证安装包内版本号与 tag 一致
         versionName = (project.findProperty("versionNameOverride") as String?)
             ?.takeIf { it.isNotBlank() }
-            ?: "1.5.5"
+            ?: "1.6.0"
         ndk {
             // 常见手机架构
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
