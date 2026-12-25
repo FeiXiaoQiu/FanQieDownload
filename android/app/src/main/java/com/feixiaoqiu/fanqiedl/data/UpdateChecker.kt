@@ -11,6 +11,8 @@ data class ReleaseAsset(
     val downloadUrl: String,
     val size: Long = 0,
     val abi: String = "",
+    /** GitHub 提供的 "sha256:xxxx"，可能为空 */
+    val digest: String = "",
 )
 
 data class ReleaseInfo(
@@ -66,6 +68,7 @@ class UpdateChecker(
                                     downloadUrl = assetUrl,
                                     size = assetSize,
                                     abi = detectAbi(assetName),
+                                    digest = ao.optString("digest"),
                                 )
                             )
                         }

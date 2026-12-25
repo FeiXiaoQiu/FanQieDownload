@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -210,7 +212,8 @@ fun ReaderScreen(
                     .fillMaxSize(0.82f)
                     .background(Color.White)
                     .padding(12.dp)
-                    .clickable(enabled = false) {},
+                    // 吞掉抽屉内部的点击，避免穿透到遮罩把目录关掉
+                    .pointerInput(Unit) { detectTapGestures { } },
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

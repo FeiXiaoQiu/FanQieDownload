@@ -7,9 +7,15 @@ import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +72,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.feixiaoqiu.fanqiedl.data.BackgroundMode
 import com.feixiaoqiu.fanqiedl.data.BackgroundScale
+import com.feixiaoqiu.fanqiedl.data.BatteryHelper
 import com.feixiaoqiu.fanqiedl.data.CustomBackground
 import com.feixiaoqiu.fanqiedl.data.DefaultNodes
 import com.feixiaoqiu.fanqiedl.data.DownloadSource
@@ -156,9 +165,9 @@ fun SettingsScreen(
     var versionTapCount by remember { mutableIntStateOf(0) }
     var lastTapTime by remember { mutableLongStateOf(0L) }
 
-    // 进入设置时自动测速
+    // 进入设置时自动测速（已有结果就不重复打节点）
     LaunchedEffect(Unit) {
-        onProbeAll()
+        if (state.nodeProbes.isEmpty()) onProbeAll()
     }
 
     Column(
@@ -299,15 +308,17 @@ fun SettingsScreen(
                                 )
                             }
                             state.customBackgrounds.forEach { cbg ->
-                                CustomBgRow(
-                                    cbg = cbg,
-                                    selected = state.backgroundMode == BackgroundMode.CUSTOM_API &&
-                                        state.selectedCustomBgId == cbg.id,
-                                    onSelect = { onSelectCustomBg(cbg.id) },
-                                    onUpdate = { name, url -> onUpdateCustomBg(cbg.id, name, url) },
-                                    onRemove = { onRemoveCustomBg(cbg.id) },
-                                    onMove = { delta -> onMoveCustomBg(cbg.id, delta) },
-                                )
+                                key(cbg.id) {
+                                    CustomBgRow(
+                                        cbg = cbg,
+                                        selected = state.backgroundMode == BackgroundMode.CUSTOM_API &&
+                                            state.selectedCustomBgId == cbg.id,
+                                        onSelect = { onSelectCustomBg(cbg.id) },
+                                        onUpdate = { name, url -> onUpdateCustomBg(cbg.id, name, url) },
+                                        onRemove = { onRemoveCustomBg(cbg.id) },
+                                        onMove = { delta -> onMoveCustomBg(cbg.id, delta) },
+                                    )
+                                }
                             }
                             Row(
                                 modifier = Modifier
@@ -396,12 +407,14 @@ fun SettingsScreen(
 
                     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                     state.nodes.forEachIndexed { idx, node ->
-                        NodeRow(
-                            node = node,
-                            probeInfo = state.nodeProbes[node.id],
-                            onUpdate = { url -> onUpdate(node.id, url) },
-                            onRemove = { onRemove(node.id) },
-                        )
+                        // key 必须带上：否则删除一条后，下一行会继承上一行的"已滑开"状态，连点删除会连锁误删
+                        key(node.id) {
+                            NodeRow(
+                                node = node,
+                                probeInfo = state.nodeProbes[node.id],
+                                onUpdate = { url -> onUpdate(node.id, url) },
+                                onRemove = { onRemove(node.id) },
+                            )
                             if (idx < state.nodes.lastIndex) {
                                 Box(
                                     modifier = Modifier
@@ -412,6 +425,7 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
                     }
                     if (state.probeMessage != null) {
                         Spacer(Modifier.height(6.dp))
@@ -453,12 +467,11 @@ fun SettingsScreen(
                 }
 
                 val context = LocalContext.current
-                val pm = remember { context.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager }
-                var isIgnoring by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(context.packageName)) }
+                var isIgnoring by remember { mutableStateOf(BatteryHelper.isIgnoring(context)) }
                 val batteryLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.StartActivityForResult(),
                 ) {
-                    isIgnoring = pm.isIgnoringBatteryOptimizations(context.packageName)
+                    isIgnoring = BatteryHelper.isIgnoring(context)
                 }
                 if (!isIgnoring) {
                     SectionCard(title = "省电设置") {
@@ -470,10 +483,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(6.dp))
                         TextButton(
                             onClick = {
-                                val intent = Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                    data = Uri.parse("package:${context.packageName}")
-                                }
-                                batteryLauncher.launch(intent)
+                                batteryLauncher.launch(BatteryHelper.ignoreRequestIntent(context))
                             },
                         ) {
                             Text(
@@ -871,11 +881,24 @@ private fun NodeRow(
 ) {
     var url by remember(node.id, node.baseUrl) { mutableStateOf(node.baseUrl) }
     var editing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    var opened by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
-    val actionWidthDp = 56.dp
-    val actionWidthPx = with(density) { actionWidthDp.toPx() * 2 }
-    val offsetX = remember { Animatable(0f) }
+    val actionWidth = 56.dp
+    val actionWidthPx = with(density) { (actionWidth * 2).toPx() }
+
+    // 拖动时直接跟手（snap），松手/点击后吸附到开或关（tween）
+    val targetOffset = when {
+        dragging -> dragOffset
+        opened -> -actionWidthPx
+        else -> 0f
+    }
+    val offsetX by animateFloatAsState(
+        targetValue = targetOffset,
+        animationSpec = if (dragging) snap() else tween(durationMillis = 160),
+        label = "nodeRowOffset",
+    )
 
     Box(
         modifier = Modifier
@@ -892,12 +915,13 @@ private fun NodeRow(
         ) {
             Box(
                 modifier = Modifier
-                    .width(actionWidthDp)
+                    .width(actionWidth)
                     .fillMaxHeight()
                     .background(Accent)
                     .clickable {
                         editing = true
-                        scope.launch { offsetX.animateTo(0f) }
+                        opened = false
+                        dragOffset = 0f
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -905,7 +929,7 @@ private fun NodeRow(
             }
             Box(
                 modifier = Modifier
-                    .width(actionWidthDp)
+                    .width(actionWidth)
                     .fillMaxHeight()
                     .background(Primary)
                     .clickable { onRemove() },
@@ -915,46 +939,37 @@ private fun NodeRow(
             }
         }
 
-        // 前景行（暗底 + 玻璃上层）
-        Box(
+        // 前景行（暗底 + 玻璃上层）：整体跟手左移，露出底层按钮
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                .pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            scope.launch {
-                                if (offsetX.value < -actionWidthPx / 2) {
-                                    offsetX.animateTo(-actionWidthPx)
-                                } else {
-                                    offsetX.animateTo(0f)
-                                }
-                            }
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            scope.launch {
-                                offsetX.snapTo(
-                                    (offsetX.value + dragAmount)
-                                        .coerceIn(-actionWidthPx, 0f),
-                                )
-                            }
-                        },
-                    )
+                .offset { IntOffset(offsetX.roundToInt(), 0) }
+                .background(Color(0xFF12121A))
+                .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(10.dp))
+                .background(GlassFill)
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta ->
+                        dragOffset = (dragOffset + delta).coerceIn(-actionWidthPx, 0f)
+                    },
+                    onDragStarted = {
+                        dragOffset = if (opened) -actionWidthPx else 0f
+                        dragging = true
+                    },
+                    onDragStopped = {
+                        opened = dragOffset < -actionWidthPx / 2
+                        dragging = false
+                        if (!opened) dragOffset = 0f
+                    },
+                )
+                .clickable {
+                    // 已展开时点内容先收回，避免误触底下的删除
+                    if (opened) {
+                        opened = false
+                        dragOffset = 0f
+                    }
                 },
         ) {
-            // 暗底遮罩：挡住背后的左滑按钮，避免透出
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(Color(0xFF12121A)),
-            )
-            // 玻璃上层
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(10.dp))
-                    .background(GlassFill),
-            ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -1011,7 +1026,6 @@ private fun NodeRow(
                     }
                 }
             }
-        }
         }
     }
 }

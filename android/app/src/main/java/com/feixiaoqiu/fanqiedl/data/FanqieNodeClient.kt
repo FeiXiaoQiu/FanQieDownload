@@ -14,6 +14,10 @@ class FanqieNodeClient(
     private val basesProvider: suspend () -> List<String>,
     private val http: OkHttpClient = defaultClient(),
 ) {
+    /** 记住最近可用节点，避免每章都写一次 DataStore */
+    @Volatile
+    private var lastGoodBase: String? = null
+
     suspend fun search(query: String, offset: Int = 0): SearchPage {
         val q = query.trim()
         if (q.isEmpty()) return SearchPage(emptyList(), 0, false)
@@ -84,7 +88,7 @@ class FanqieNodeClient(
      * @param timeoutMs 超时（默认 40s，与 UI 超时展示一致）
      * @return 延迟毫秒
      */
-    fun probe(baseUrl: String, timeoutMs: Long = 40_000L): Long {
+    fun probe(baseUrl: String, timeoutMs: Long = 10_000L): Long {
         val base = DefaultNodes.normalizeBaseUrl(baseUrl)
         val t0 = System.currentTimeMillis()
         val url = "$base/content?item_id=${DefaultNodes.PROBE_ITEM}"
@@ -112,7 +116,10 @@ class FanqieNodeClient(
                     last = IllegalStateException("节点无有效数据: $base")
                     continue
                 }
-                settings.setLastGoodBase(base)
+                if (lastGoodBase != base) {
+                    lastGoodBase = base
+                    runCatching { settings.setLastGoodBase(base) }
+                }
                 return data
             } catch (e: Exception) {
                 last = e
@@ -144,6 +151,9 @@ class FanqieNodeClient(
     companion object {
         private const val UA =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+        private val BOOK_ID_PATTERN = Regex("\\d{10,}")
+        private val NOVEL_PIC_PATTERN = Regex("novel-pic/([^~?/]+)")
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .followRedirects(true)
@@ -178,7 +188,7 @@ class FanqieNodeClient(
                     it.optString("search_result_id"),
                     it.optString("bookId"),
                 )
-                if (!bookId.matches(Regex("\\d{10,}")) || bookId in seen) return
+                if (!bookId.matches(BOOK_ID_PATTERN) || bookId in seen) return
                 val title = firstNonBlank(it.optString("book_name"), it.optString("title"))
                 if (title.isBlank() && it.optString("author").isBlank()) return
                 seen.add(bookId)
@@ -276,7 +286,7 @@ class FanqieNodeClient(
             var u = raw.trim()
             if (u.isEmpty()) return ""
             if (u.contains("bytecdn.cn") && u.contains("novel-pic/")) {
-                val m = Regex("novel-pic/([^~?/]+)").find(u)
+                val m = NOVEL_PIC_PATTERN.find(u)
                 if (m != null) {
                     u = "https://p3-novel.byteimg.com/img/novel-pic/${m.groupValues[1]}~tplv-tt-cs0:120:160.image"
                 }

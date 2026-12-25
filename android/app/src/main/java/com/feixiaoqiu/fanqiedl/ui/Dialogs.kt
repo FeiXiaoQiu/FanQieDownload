@@ -1,5 +1,7 @@
 package com.feixiaoqiu.fanqiedl.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,19 +18,26 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.feixiaoqiu.fanqiedl.data.BatteryHelper
 import com.feixiaoqiu.fanqiedl.ui.theme.Primary
 import com.feixiaoqiu.fanqiedl.ui.theme.TextPrimary
 import com.feixiaoqiu.fanqiedl.ui.theme.TextSecondary
@@ -118,10 +127,19 @@ fun DownloadOptionsDialog(
     state: MainUiState,
     onDismiss: () -> Unit,
     onStart: () -> Unit,
+    onStartBackground: () -> Unit,
     onStartChange: (String) -> Unit,
     onEndChange: (String) -> Unit,
     onResumeChange: (Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
+    var batteryIgnored by remember { mutableStateOf(BatteryHelper.isIgnoring(context)) }
+    val batteryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        batteryIgnored = BatteryHelper.isIgnoring(context)
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
@@ -130,6 +148,22 @@ fun DownloadOptionsDialog(
         title = { Text("下载选项", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
         text = {
             Column {
+                if (!batteryIgnored) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "后台下载建议关闭电池优化，否则可能被系统中断",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                batteryLauncher.launch(BatteryHelper.ignoreRequestIntent(context))
+                            },
+                        ) { Text("去设置", color = Primary, fontSize = 12.sp) }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
                 Text("起始/结束章留空或 0 表示整本", color = TextSecondary, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
@@ -162,10 +196,19 @@ fun DownloadOptionsDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = onStart,
-                colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = Color.White),
-            ) { Text("开始") }
+            Row {
+                OutlinedButton(
+                    onClick = onStartBackground,
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                        contentColor = Primary,
+                    ),
+                ) { Text("后台下载") }
+                Spacer(modifier = Modifier.padding(start = 4.dp))
+                Button(
+                    onClick = onStart,
+                    colors = ButtonDefaults.buttonColors(containerColor = Primary, contentColor = Color.White),
+                ) { Text("开始") }
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消", color = TextSecondary) }
@@ -190,6 +233,7 @@ private fun dialogFieldColors() = OutlinedTextFieldDefaults.colors(
 fun DownloadProgressDialog(
     state: MainUiState,
     onCancel: () -> Unit,
+    onBackground: () -> Unit,
 ) {
     val p = state.downloadProgress ?: return
     AlertDialog(
@@ -213,7 +257,10 @@ fun DownloadProgressDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onCancel) { Text("取消", color = Primary) }
+            Row {
+                TextButton(onClick = onBackground) { Text("后台下载", color = Primary) }
+                TextButton(onClick = onCancel) { Text("取消", color = Primary) }
+            }
         },
     )
 }
@@ -231,7 +278,11 @@ fun DownloadResultDialog(
         textContentColor = TextPrimary,
         title = {
             Text(
-                if (r.status == "done") "完成" else "结果",
+                when (r.status) {
+                    "done" -> "完成"
+                    "partial" -> "部分完成"
+                    else -> "结果"
+                },
                 color = TextPrimary,
                 fontWeight = FontWeight.SemiBold,
             )

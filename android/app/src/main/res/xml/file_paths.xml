@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <external-files-path name="ext_files" path="." />
-    <cache-path name="cache" path="." />
-    <external-path name="external" path="." />
+    <!-- 仅暴露更新包目录，避免把整个缓存/外部存储开放给 FileProvider -->
+    <cache-path name="update" path="update/" />
 </paths>

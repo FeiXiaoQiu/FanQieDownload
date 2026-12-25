@@ -55,7 +55,13 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build release APKs (per-ABI + universal)
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            # 把 tag 版本写进 APK，避免"永远提示有新版本"
+            ./gradlew :app:assembleRelease -PversionNameOverride="${{ steps.ver.outputs.version }}" --stacktrace
+          else
+            ./gradlew :app:assembleRelease --stacktrace
+          fi
 
       - name: Name APKs as guanyu-{version}-{abi}
         run: |

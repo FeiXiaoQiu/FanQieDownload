@@ -1,12 +1,17 @@
 package com.feixiaoqiu.fanqiedl
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImagePainter
 import coil.compose.SubcomposeAsyncImage
@@ -72,6 +78,21 @@ class MainActivity : ComponentActivity() {
                 var showSplash by remember { mutableStateOf(true) }
 
                 val context = LocalContext.current
+
+                // Android 13+ 通知权限：没有它后台下载的进度通知不会显示
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission(),
+                ) { }
+                LaunchedEffect(Unit) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
                 val bgModel: ImageRequest? = remember(state.backgroundDisplayUrl) {
                     val p = state.backgroundDisplayUrl
                     val data = when {
@@ -221,12 +242,10 @@ class MainActivity : ComponentActivity() {
                                         onOpenWeb = { openUrl(MainViewModel.WEB_HOME_URL) },
                                         onOpenBook = vm::openDetail,
                                         onRefreshHitokoto = vm::refreshHitokoto,
-                                        onDownloadUpdate = vm::downloadApk,
+                                        onDownloadUpdate = { vm.downloadApk() },
                                         onCancelUpdate = vm::cancelApkDownload,
                                         onDismissUpdate = vm::dismissHomeUpdate,
-                                        onInstallCached = vm::installCachedApk,
-                                        onForceRedownload = vm::forceRedownloadApk,
-                                        onDismissApkPrompt = vm::dismissApkExistsPrompt,
+                                        onCancelBookDownload = vm::cancelDownload,
                                     )
                                 }
                             }
@@ -248,7 +267,8 @@ class MainActivity : ComponentActivity() {
                                 DownloadOptionsDialog(
                                     state = state,
                                     onDismiss = vm::closeDownloadOptions,
-                                    onStart = vm::startDownload,
+                                    onStart = { vm.startDownload(false) },
+                                    onStartBackground = { vm.startDownload(true) },
                                     onStartChange = vm::setStartChapter,
                                     onEndChange = vm::setEndChapter,
                                     onResumeChange = vm::setResume,
@@ -258,6 +278,7 @@ class MainActivity : ComponentActivity() {
                                 DownloadProgressDialog(
                                     state = state,
                                     onCancel = vm::cancelDownload,
+                                    onBackground = vm::moveDownloadToBackground,
                                 )
                             }
                             if (state.downloadResult != null) {

@@ -83,8 +83,6 @@ import com.feixiaoqiu.fanqiedl.ui.theme.Primary
 import com.feixiaoqiu.fanqiedl.ui.theme.Scrim
 import com.feixiaoqiu.fanqiedl.ui.theme.TextPrimary
 import com.feixiaoqiu.fanqiedl.ui.theme.TextSecondary
-import com.feixiaoqiu.fanqiedl.ui.theme.TextPrimary
-import com.feixiaoqiu.fanqiedl.ui.theme.TextSecondary
 import com.feixiaoqiu.fanqiedl.viewmodel.MainUiState
 
 @Composable
@@ -100,9 +98,7 @@ fun SearchScreen(
     onDownloadUpdate: () -> Unit = {},
     onCancelUpdate: () -> Unit = {},
     onDismissUpdate: () -> Unit = {},
-    onInstallCached: () -> Unit = {},
-    onForceRedownload: () -> Unit = {},
-    onDismissApkPrompt: () -> Unit = {},
+    onCancelBookDownload: () -> Unit = {},
 ) {
     val hasResults = state.books.isNotEmpty() || state.searching || state.searchError != null
     val corner = RoundedCornerShape(10.dp)
@@ -261,6 +257,17 @@ fun SearchScreen(
                 }
             }
 
+            if (state.backgroundDownloading) {
+                BackgroundDownloadBar(
+                    message = state.backgroundProgress?.message ?: "后台下载中…",
+                    percent = state.backgroundProgress?.percent ?: 0,
+                    onCancel = onCancelBookDownload,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+
             HitokotoBar(
                 text = state.hitokoto,
                 onClick = onRefreshHitokoto,
@@ -369,6 +376,49 @@ private fun SearchBar(
             } else {
                 Text("搜索", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundDownloadBar(
+    message: String,
+    percent: Int,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    GlassPanel(modifier = modifier, corner = 14.dp, fill = GlassFill) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "后台下载中",
+                    color = Color(0xFF999999),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onCancel) {
+                    Text("取消", color = Primary, fontSize = 12.sp)
+                }
+            }
+            Text(
+                text = message,
+                color = GlassText,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { (percent.coerceIn(0, 100)) / 100f },
+                modifier = Modifier.fillMaxWidth(),
+                color = Primary,
+                trackColor = Color.White.copy(alpha = 0.15f),
+            )
         }
     }
 }

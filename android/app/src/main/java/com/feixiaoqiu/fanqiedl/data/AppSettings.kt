@@ -7,6 +7,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -14,6 +16,9 @@ import java.util.UUID
 private val Context.dataStore by preferencesDataStore(name = "fanqie_settings")
 
 class AppSettings(private val context: Context) {
+    /** 列表类配置都是"读快照 → 改 → 整份写"，并发按下会互相覆盖，串行化 */
+    private val writeLock = Mutex()
+
     private val keyNodes = stringPreferencesKey("nodes_json")
     private val keyHitokoto = stringPreferencesKey("hitokoto_url")
     private val keyLastGood = stringPreferencesKey("last_good_base")
@@ -119,32 +124,32 @@ class AppSettings(private val context: Context) {
         }
     }
 
-    suspend fun moveCustomBg(id: String, delta: Int) {
+    suspend fun moveCustomBg(id: String, delta: Int) = writeLock.withLock {
         val list = snapshotCustomBgs().toMutableList()
         val index = list.indexOfFirst { it.id == id }
-        if (index < 0) return
+        if (index < 0) return@withLock
         val newIndex = (index + delta).coerceIn(0, list.lastIndex)
-        if (newIndex == index) return
+        if (newIndex == index) return@withLock
         val item = list.removeAt(index)
         list.add(newIndex, item)
         setCustomBgs(list)
     }
 
-    suspend fun addCustomBg(name: String, url: String): CustomBackground {
+    suspend fun addCustomBg(name: String, url: String): CustomBackground = writeLock.withLock {
         val bg = CustomBackground(
             id = "cbg-" + UUID.randomUUID().toString().take(8),
             name = name.ifBlank { "自定义接口" },
             url = url.trim(),
         )
         setCustomBgs(snapshotCustomBgs() + bg)
-        return bg
+        bg
     }
 
-    suspend fun removeCustomBg(id: String) {
+    suspend fun removeCustomBg(id: String) = writeLock.withLock {
         setCustomBgs(snapshotCustomBgs().filter { it.id != id })
     }
 
-    suspend fun updateCustomBg(id: String, name: String, url: String) {
+    suspend fun updateCustomBg(id: String, name: String, url: String) = writeLock.withLock {
         setCustomBgs(snapshotCustomBgs().map {
             if (it.id == id) it.copy(name = name, url = url.trim()) else it
         })
@@ -214,11 +219,11 @@ class AppSettings(private val context: Context) {
         }
     }
 
-    suspend fun restoreDefaultNodes() {
+    suspend fun restoreDefaultNodes() = writeLock.withLock {
         setNodes(DefaultNodes.builtin())
     }
 
-    suspend fun addNode(name: String, baseUrl: String): NodeConfig {
+    suspend fun addNode(name: String, baseUrl: String): NodeConfig = writeLock.withLock {
         val node = NodeConfig(
             id = "custom-" + UUID.randomUUID().toString().take(8),
             name = name.ifBlank { "自定义节点" },
@@ -227,10 +232,10 @@ class AppSettings(private val context: Context) {
             builtin = false,
         )
         setNodes(snapshotNodes() + node)
-        return node
+        node
     }
 
-    suspend fun updateNode(node: NodeConfig) {
+    suspend fun updateNode(node: NodeConfig) = writeLock.withLock {
         val cur = snapshotNodes().map {
             if (it.id == node.id) node.copy(baseUrl = DefaultNodes.normalizeBaseUrl(node.baseUrl))
             else it
@@ -238,7 +243,7 @@ class AppSettings(private val context: Context) {
         setNodes(cur)
     }
 
-    suspend fun removeNode(id: String) {
+    suspend fun removeNode(id: String) = writeLock.withLock {
         // 内置也可删；列表为空时业务层会提示恢复默认
         setNodes(snapshotNodes().filterNot { it.id == id })
     }

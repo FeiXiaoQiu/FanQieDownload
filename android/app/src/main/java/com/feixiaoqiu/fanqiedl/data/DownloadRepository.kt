@@ -38,23 +38,32 @@ class DownloadRepository(
 
         emit(DownloadProgress(0, 0, "获取目录…", 5))
         val all = client.catalog(req.bookId)
+        if (all.isEmpty()) throw IllegalStateException("目录为空，节点可能不可用")
+        if (req.startChapter > all.size) {
+            throw IllegalStateException("起始章 ${req.startChapter} 超出总章节数 ${all.size}")
+        }
+        if (req.endChapter in 1 until req.startChapter) {
+            throw IllegalStateException("结束章不能小于起始章")
+        }
         val chapters = FanqieNodeClient.sliceChapters(all, req.startChapter, req.endChapter)
         if (chapters.isEmpty()) throw IllegalStateException("章节列表为空")
+
         val total = chapters.size
         val results = arrayOfNulls<Pair<String, String>>(total)
         var done = 0
         var cached = 0
         var errors = 0
         var consecutiveFail = 0
+        var aborted: String? = null
 
-        chapters.forEachIndexed { idx, ch ->
+        for ((idx, ch) in chapters.withIndex()) {
             coroutineContext.ensureActive()
             var title = ch.title.ifBlank { "第${idx + 1}章" }
             try {
                 if (req.resume) {
                     val c = loadCache(req.bookId, ch.itemId)
                     if (c != null) {
-                        results[idx] = (c.first to c.second)
+                        results[idx] = c.first to c.second
                         cached++
                         consecutiveFail = 0
                         done++
@@ -65,7 +74,7 @@ class DownloadRepository(
                                 5 + (done * 90 / total)
                             )
                         )
-                        return@forEachIndexed
+                        continue
                     }
                 }
                 val got = client.content(ch.itemId)
@@ -75,11 +84,11 @@ class DownloadRepository(
                 consecutiveFail = 0
             } catch (e: Exception) {
                 if (!coroutineContext.isActive) throw e
-                results[idx] = title to "【本章获取失败: ${e.message}】"
+                results[idx] = title to "【本章获取失败：${e.message ?: "未知错误"}】"
                 errors++
                 consecutiveFail++
                 if (consecutiveFail >= 10) {
-                    throw IllegalStateException("连续失败过多，已中止（$done/$total）")
+                    aborted = "连续 $consecutiveFail 章获取失败"
                 }
             }
             done++
@@ -90,55 +99,56 @@ class DownloadRepository(
                     5 + (done * 90 / total)
                 )
             )
+            // 节点整体不可用时提前收尾，但已下载的章节照常写盘，不白等
+            if (aborted != null) break
         }
 
         coroutineContext.ensureActive()
         emit(DownloadProgress(total, total, "写入文件…", 96))
 
-        val lines = mutableListOf(
-            meta.title,
-            "作者：${meta.author}",
-            "书籍ID：${req.bookId}",
-            "章节数：$total",
-            "模式：Android 本地",
-        )
+        val builder = StringBuilder()
+        builder.append(meta.title).append('\n')
+        builder.append("作者：").append(meta.author).append('\n')
+        builder.append("书籍ID：").append(req.bookId).append('\n')
+        builder.append("章节数：").append(total).append('\n')
+        builder.append("模式：Android 本地").append('\n')
         if (meta.abstract.isNotBlank()) {
-            lines.add("简介：" + meta.abstract.take(500))
+            builder.append("简介：").append(meta.abstract.take(500)).append('\n')
         }
-        lines.add("")
-        lines.add("=".repeat(40))
-        lines.add("")
+        builder.append('\n').append("=".repeat(40)).append("\n\n")
         results.forEach { item ->
-            if (item == null) return@forEach
-            lines.add(item.first)
-            lines.add("")
-            lines.add(item.second)
-            lines.add("")
-            lines.add("-".repeat(30))
-            lines.add("")
+            if (item != null) {
+                builder.append(item.first).append("\n\n")
+                builder.append(item.second).append("\n\n")
+                builder.append("-".repeat(30)).append("\n\n")
+            }
         }
-        val content = lines.joinToString("\n")
+
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val filename = FanqieNodeClient.safeFileName(meta.title) + "-${req.bookId}-$stamp.txt"
-        val saved = writeToDownloads(filename, content)
+        val saved = writeToDownloads(filename, builder.toString())
 
         emit(
             DownloadResult(
-                status = "done",
+                status = if (aborted != null) "partial" else "done",
                 title = meta.title,
                 filename = filename,
                 displayPath = saved.displayPath,
                 uriString = saved.uri?.toString(),
-                done = total,
+                done = done,
                 total = total,
                 errorCount = errors,
                 message = buildString {
-                    append("下载完成")
+                    append(if (aborted != null) "已中止" else "下载完成")
                     if (cached > 0) append("（缓存 $cached 章）")
                     if (errors > 0) append("，失败 $errors 章")
+                    if (aborted != null) append("：$aborted，已完成 $done/$total")
                 },
             )
         )
+
+        // 整本下载成功后缓存已无意义，避免 filesDir 无限增长
+        if (aborted == null) clearChapterCache(req.bookId)
     }.flowOn(Dispatchers.IO)
 
     private fun loadCache(bookId: String, itemId: String): Pair<String, String>? {
@@ -168,26 +178,39 @@ class DownloadRepository(
         }
     }
 
+    private fun clearChapterCache(bookId: String) {
+        try {
+            cacheDir.listFiles { f -> f.name.startsWith("${bookId}_") }?.forEach { it.delete() }
+        } catch (_: Exception) {
+            /* ignore */
+        }
+    }
+
     data class SavedFile(val displayPath: String, val uri: Uri?)
 
     private fun writeToDownloads(filename: String, content: String): SavedFile {
         val bytes = content.toByteArray(Charsets.UTF_8)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, filename)
                 put(MediaStore.Downloads.MIME_TYPE, "text/plain")
                 put(MediaStore.Downloads.IS_PENDING, 1)
                 put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FanQieDownload")
             }
-            val resolver = context.contentResolver
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: throw IllegalStateException("无法创建下载文件")
-            resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                ?: throw IllegalStateException("无法写入下载文件")
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            return SavedFile("Download/FanQieDownload/$filename", uri)
+            try {
+                resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw IllegalStateException("无法写入下载文件")
+                val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+                return SavedFile("Download/FanQieDownload/$filename", uri)
+            } catch (e: Exception) {
+                // 失败时删掉 pending 记录，别在"下载"目录留半截文件
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
+            }
         }
 
         @Suppress("DEPRECATION")

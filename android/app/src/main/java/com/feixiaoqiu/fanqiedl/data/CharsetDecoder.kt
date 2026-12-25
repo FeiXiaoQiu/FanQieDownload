@@ -77,19 +77,19 @@ class CharsetDecoder(context: Context) {
 
     private fun htmlToText(html: String): String {
         var s = html
-            .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-            .replace(Regex("</p\\s*>", RegexOption.IGNORE_CASE), "\n")
-            .replace(Regex("<[^>]+>"), "")
+            .replace(BR_TAG, "\n")
+            .replace(P_TAG, "\n")
+            .replace(ANY_TAG, "")
         s = s
             .replace("&nbsp;", " ")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
-            .replace(Regex("&#(\\d+);")) { m ->
+            .replace(DEC_ENTITY) { m ->
                 m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: ""
             }
-            .replace(Regex("&#x([0-9a-f]+);", RegexOption.IGNORE_CASE)) { m ->
+            .replace(HEX_ENTITY) { m ->
                 m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: ""
             }
         return s.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
@@ -97,5 +97,12 @@ class CharsetDecoder(context: Context) {
 
     companion object {
         private val CODE_RANGES = listOf(58344 to 58715, 58345 to 58716)
+
+        // 每章都会走一遍 htmlToText，正则必须预编译
+        private val BR_TAG = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+        private val P_TAG = Regex("</p\\s*>", RegexOption.IGNORE_CASE)
+        private val ANY_TAG = Regex("<[^>]+>")
+        private val DEC_ENTITY = Regex("&#(\\d+);")
+        private val HEX_ENTITY = Regex("&#x([0-9a-f]+);", RegexOption.IGNORE_CASE)
     }
 }

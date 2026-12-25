@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.feixiaoqiu.fanqiedl.data.AppContainer
+import com.feixiaoqiu.fanqiedl.data.ApkVerifier
 import com.feixiaoqiu.fanqiedl.data.BackgroundMode
 import com.feixiaoqiu.fanqiedl.data.BackgroundScale
 import com.feixiaoqiu.fanqiedl.data.BookInfo
@@ -26,8 +27,14 @@ import com.feixiaoqiu.fanqiedl.data.ReleaseAsset
 import com.feixiaoqiu.fanqiedl.data.UpdateChecker
 import com.feixiaoqiu.fanqiedl.UpdateDownloadService
 import com.feixiaoqiu.fanqiedl.UpdateDownloadState
+import com.feixiaoqiu.fanqiedl.BookDownloadService
+import com.feixiaoqiu.fanqiedl.BookDownloadState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -121,6 +128,8 @@ data class MainUiState(
     val showHomeUpdate: Boolean = false,
     val showApkExistsPrompt: Boolean = false,
     val cachedApkFile: String? = null,
+    val backgroundDownloading: Boolean = false,
+    val backgroundProgress: DownloadProgress? = null,
 )
 
 class MainViewModel(private val container: AppContainer) : ViewModel() {
@@ -133,6 +142,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val ui: StateFlow<MainUiState> = _ui.asStateFlow()
 
     private var downloadJob: Job? = null
+    private var searchJob: Job? = null
+    private var activeRequest: DownloadRequest? = null
+    /** 前台下载被主动移交给后台服务时，不提示"已取消" */
+    private var handoffToBackground = false
     private var hitokotoJob: Job? = null
     private var readerJob: Job? = null
     private var updateJob: Job? = null
@@ -160,21 +173,21 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch {
             container.settings.customBackgroundsFlow.collect { bgs ->
-                _ui.update { s ->
-                    val selId = s.selectedCustomBgId
-                    if (selId != null && bgs.none { it.id == selId }) {
-                        // 已选中的自定义背景被删了，回退默认
-                        container.settings.setBackground(BackgroundMode.DEFAULT, "", "")
-                        container.settings.setSelectedCustomBg(null)
-                        s.copy(
+                val selId = _ui.value.selectedCustomBgId
+                if (selId != null && bgs.none { it.id == selId }) {
+                    // 已选中的自定义背景被删了，回退默认（副作用放在 update 之外，避免 CAS 重试重复执行）
+                    container.settings.setBackground(BackgroundMode.DEFAULT, "", "")
+                    container.settings.setSelectedCustomBg(null)
+                    _ui.update {
+                        it.copy(
                             customBackgrounds = bgs,
                             backgroundMode = BackgroundMode.DEFAULT,
                             selectedCustomBgId = null,
                             backgroundDisplayUrl = DefaultNodes.DEFAULT_BACKGROUND_API,
                         )
-                    } else {
-                        s.copy(customBackgrounds = bgs)
                     }
+                } else {
+                    _ui.update { it.copy(customBackgrounds = bgs) }
                 }
             }
         }
@@ -277,6 +290,30 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             UpdateDownloadState.message.collect { msg ->
                 _ui.update { it.copy(updateDownloadMessage = msg) }
+            }
+        }
+        viewModelScope.launch {
+            BookDownloadState.running.collect { running ->
+                _ui.update { it.copy(backgroundDownloading = running) }
+            }
+        }
+        viewModelScope.launch {
+            BookDownloadState.progress.collect { p ->
+                _ui.update { it.copy(backgroundProgress = p) }
+            }
+        }
+        viewModelScope.launch {
+            BookDownloadState.result.collect { r ->
+                if (r != null) {
+                    BookDownloadState.consumeResult()
+                    _ui.update {
+                        it.copy(
+                            downloadResult = r,
+                            backgroundProgress = null,
+                            snackbar = r.message,
+                        )
+                    }
+                }
             }
         }
     }
@@ -395,7 +432,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun search(exampleIfEmpty: Boolean = true) {
-        viewModelScope.launch {
+        // 连点搜索会并发请求，旧结果可能覆盖新结果，先取消上一次
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
             var q = _ui.value.query.trim()
             if (q.isEmpty() && exampleIfEmpty) {
                 q = "抽象职校生存手册"
@@ -423,6 +462,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         searchError = if (page.books.isEmpty()) "未找到相关书籍" else null,
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: NoEnabledNodeException) {
                 _ui.update {
                     it.copy(searching = false, searchError = e.message, snackbar = e.message)
@@ -447,6 +488,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 val page = withContext(Dispatchers.IO) {
                     container.client.search(s.lastSearchQuery, s.searchNextOffset)
+                }
+                // 期间用户已发起新搜索，丢弃这一页旧结果
+                if (_ui.value.lastSearchQuery != s.lastSearchQuery) {
+                    _ui.update { it.copy(loadingMore = false) }
+                    return@launch
                 }
                 val merged = (s.books + page.books).distinctBy { it.bookId }
                 _ui.update {
@@ -556,6 +602,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 _ui.update { it.copy(readerChapters = chapters, readerIndex = 0) }
                 loadChapterAt(0)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _ui.update {
                     it.copy(readerLoading = false, readerError = e.message ?: "打开阅读失败")
@@ -632,6 +680,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         readerContent = content.copy(title = title),
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _ui.update {
                     it.copy(
@@ -644,30 +694,50 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun startDownload() {
+    fun startDownload(background: Boolean = false) {
         val book = _ui.value.selected ?: return
         val start = _ui.value.startChapter.toIntOrNull() ?: 0
         val end = _ui.value.endChapter.toIntOrNull() ?: 0
+        val request = DownloadRequest(
+            bookId = book.bookId,
+            title = book.title,
+            startChapter = start,
+            endChapter = end,
+            resume = if (background) true else _ui.value.resume,
+        )
+        activeRequest = request
+        handoffToBackground = background
+        // 同一时间只允许一个下载任务，避免前后台两路同时写缓存
+        if (BookDownloadState.running.value) {
+            BookDownloadService.cancel(container.appContext)
+        }
         downloadJob?.cancel()
+        downloadJob = null
         _ui.update {
             it.copy(
-                downloading = true,
-                downloadProgress = DownloadProgress(0, 0, "准备中…", 0),
+                downloading = false,
+                downloadProgress = null,
                 downloadResult = null,
                 showDownloadOptions = false,
             )
         }
+
+        if (background) {
+            // 交给前台服务，退出界面也能继续下
+            BookDownloadService.start(container.appContext, request)
+            _ui.update { it.copy(snackbar = "已转入后台下载，通知栏可查看进度") }
+            return
+        }
+
+        _ui.update {
+            it.copy(
+                downloading = true,
+                downloadProgress = DownloadProgress(0, 0, "准备中…", 0),
+            )
+        }
         downloadJob = viewModelScope.launch {
             try {
-                container.downloads.download(
-                    DownloadRequest(
-                        bookId = book.bookId,
-                        title = book.title,
-                        startChapter = start,
-                        endChapter = end,
-                        resume = _ui.value.resume,
-                    )
-                ).collect { event ->
+                container.downloads.download(request).collect { event ->
                     when (event) {
                         is DownloadProgress -> _ui.update { it.copy(downloadProgress = event) }
                         is DownloadResult -> _ui.update {
@@ -680,13 +750,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         }
                     }
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                _ui.update {
-                    it.copy(
-                        downloading = false,
-                        downloadProgress = null,
-                        snackbar = "已取消下载",
-                    )
+            } catch (e: CancellationException) {
+                if (!handoffToBackground) {
+                    _ui.update {
+                        it.copy(
+                            downloading = false,
+                            downloadProgress = null,
+                            snackbar = "已取消下载",
+                        )
+                    }
                 }
             } catch (e: NoEnabledNodeException) {
                 _ui.update {
@@ -704,9 +776,32 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** 前台下载进行中 → 转入后台服务（靠章节缓存续传，不会从头再来） */
+    fun moveDownloadToBackground() {
+        val request = activeRequest
+        if (request == null || downloadJob?.isActive != true) return
+        handoffToBackground = true
+        downloadJob?.cancel()
+        downloadJob = null
+        _ui.update {
+            it.copy(
+                downloading = false,
+                downloadProgress = null,
+                snackbar = "已转入后台下载，通知栏可查看进度",
+            )
+        }
+        BookDownloadService.start(container.appContext, request.copy(resume = true))
+    }
+
     fun cancelDownload() {
         downloadJob?.cancel()
         downloadJob = null
+        if (BookDownloadState.running.value) {
+            BookDownloadService.cancel(container.appContext)
+        }
+        _ui.update {
+            it.copy(downloading = false, downloadProgress = null, backgroundProgress = null)
+        }
     }
 
     fun dismissDownloadResult() {
@@ -1061,13 +1156,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             list.forEach { node ->
                 setProbe(node.id, NodeProbeInfo(phase = NodeProbePhase.Probing))
             }
-            // 串行测活，避免同时打满节点
-            for (node in list) {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching { container.client.probe(node.baseUrl, timeoutMs = PROBE_TIMEOUT_MS) }
-                }
-                applyProbeResult(node.id, result)
+            // 并发测活：单节点 10s 超时，6 个节点不会再串行等到 4 分钟
+            val results = coroutineScope {
+                list.map { node ->
+                    async(Dispatchers.IO) {
+                        node to runCatching {
+                            container.client.probe(node.baseUrl, timeoutMs = PROBE_TIMEOUT_MS)
+                        }
+                    }
+                }.awaitAll()
             }
+            results.forEach { (node, result) -> applyProbeResult(node.id, result) }
             _ui.update {
                 it.copy(
                     probingAll = false,
@@ -1170,10 +1269,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
         if (!force) {
             val existingFile = java.io.File(cacheDir, asset.name)
-            if (existingFile.exists() && existingFile.length() > 0) {
+            // 只有大小与 release 一致才算完整包，避免把上次中断的半包当安装包
+            val complete = existingFile.exists() &&
+                (asset.size <= 0L || existingFile.length() == asset.size)
+            if (complete) {
                 _ui.update { it.copy(showApkExistsPrompt = true, cachedApkFile = existingFile.absolutePath) }
                 return
             }
+            if (existingFile.exists()) existingFile.delete()
         }
 
         val orderedSources = sources.sortedBy { src ->
@@ -1206,7 +1309,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     _ui.update { it.copy(updateDownloadMessage = "最快：${firstSrc.name}，开始后台下载…") }
                     // 清理旧版缓存 APK
                     cacheDir.listFiles()?.filter { it.name != asset.name }?.forEach { it.delete() }
-                    UpdateDownloadService.start(container.appContext, firstUrl, asset.name)
+                    UpdateDownloadService.start(
+                        container.appContext, firstUrl, asset.name, asset.size, asset.digest
+                    )
                 } else {
                     fallbackProbeSources(candidates.drop(1), asset, cacheDir)
                 }
@@ -1241,14 +1346,18 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     candidates.first().second
                 }
                 cacheDir.listFiles()?.filter { it.name != asset.name }?.forEach { it.delete() }
-                UpdateDownloadService.start(container.appContext, finalUrl, asset.name)
+                UpdateDownloadService.start(
+                    container.appContext, finalUrl, asset.name, asset.size, asset.digest
+                )
             }
             return
         }
 
         _ui.update { it.copy(updateDownloadMessage = "开始后台下载…") }
         cacheDir.listFiles()?.filter { it.name != asset.name }?.forEach { it.delete() }
-        UpdateDownloadService.start(container.appContext, candidates.first().second, asset.name)
+        UpdateDownloadService.start(
+            container.appContext, candidates.first().second, asset.name, asset.size, asset.digest
+        )
     }
 
     private suspend fun fallbackProbeSources(
@@ -1294,6 +1403,33 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         if (!file.exists()) {
             _ui.update { it.copy(showApkExistsPrompt = false, cachedApkFile = null) }
             downloadApk(force = true)
+            return
+        }
+        if (!ApkVerifier.isTrustedApk(container.appContext, file.absolutePath)) {
+            file.delete()
+            _ui.update {
+                it.copy(
+                    showApkExistsPrompt = false,
+                    cachedApkFile = null,
+                    snackbar = "安装包校验失败，已删除，请重新下载",
+                )
+            }
+            return
+        }
+        if (!ApkVerifier.canInstallPackages(container.appContext)) {
+            _ui.update {
+                it.copy(
+                    showApkExistsPrompt = false,
+                    cachedApkFile = null,
+                    snackbar = "请先允许「观隅」安装未知应用",
+                )
+            }
+            runCatching {
+                container.appContext.startActivity(
+                    ApkVerifier.unknownSourcesSettingsIntent(container.appContext)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
             return
         }
         val uri = FileProvider.getUriForFile(container.appContext, "${container.appContext.packageName}.fileprovider", file)
@@ -1394,7 +1530,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     companion object {
         private const val HITOKOTO_INTERVAL_MS = 30_000L
-        const val PROBE_TIMEOUT_MS = 40_000L
+        const val PROBE_TIMEOUT_MS = 10_000L
         const val WEB_HOME_URL = "https://fanqie-dl.feixiaoqiu.top/"
     }
 }
